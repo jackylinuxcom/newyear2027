@@ -1,0 +1,4 @@
+config BR2_PACKAGE_NEWYEAR
+	bool "newyear"
+	help
+	  Taipei 101 fireworks with a greeting, for a serial terminal.

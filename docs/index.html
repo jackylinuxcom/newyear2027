@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2027 新年快樂 - Linux in your browser</title>
+<link rel="stylesheet" href="xterm/xterm.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b1020; color: #aab4cc; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center;
+         gap: 12px; padding: 8px; font: 14px system-ui, sans-serif; overflow: hidden; }
+  #status { min-height: 1.5em; text-align: center; }
+  #status.error { color: #ff8a80; }
+</style>
+</head>
+<body>
+<div id="terminal"></div>
+<div id="status" role="status">載入中…</div>
+<noscript>需要啟用 JavaScript 才能啟動 Linux。</noscript>
+<script src="xterm/xterm.js"></script>
+<script src="v86/libv86.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

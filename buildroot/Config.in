@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_NEWYEAR_PATH/package/newyear/Config.in"
