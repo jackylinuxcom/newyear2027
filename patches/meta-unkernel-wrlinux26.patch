@@ -1,0 +1,492 @@
+diff --git a/classes/wasm32-arch.bbclass b/classes/wasm32-arch.bbclass
+index dd43dc9..4eeb7e8 100644
+--- a/classes/wasm32-arch.bbclass
++++ b/classes/wasm32-arch.bbclass
+@@ -14,6 +14,14 @@ PREFERRED_PROVIDER_libgcc:wasm32 = "compiler-rt"
+ RPROVIDES:${PN}:append:pn-compiler-rt:wasm32 = " libgcc"
+ # A program has it linked in, so the package for the image has no files. Recipes name it still.
+ ALLOW_EMPTY:compiler-rt:pn-compiler-rt:wasm32 = "1"
++# wrynose: LLVM 22's runtime has the tag of C++ exceptions only where they are on. On for this one
++# file, as on for all it would mark programs without exceptions, which go through Asyncify.
++do_compile:append:pn-compiler-rt:wasm32() {
++    ${CC} -fwasm-exceptions -c ${S}/compiler-rt/lib/builtins/wasm/__cpp_exception.S -o ${B}/__cpp_exception.S.o
++    lib=$(find ${B} -name 'libclang_rt.builtins*.a')
++    [ -n "$lib" ] || bbfatal "no libclang_rt.builtins"
++    ${AR} r $lib ${B}/__cpp_exception.S.o
++}
+ PACKAGECONFIG:pn-libcxx:wasm32 = "exceptions llvm-unwind"
+ # The names of libunwind are exported with __declspec() where there is no ELF.
+ CFLAGS:append:pn-libcxx:wasm32 = " -fwasm-exceptions -D_LIBUNWIND_HIDE_SYMBOLS"
+@@ -28,8 +36,8 @@ CFLAGS:append:pn-libcxx:wasm32 = " -DNDEBUG"
+ TARGET_LDFLAGS:wasm32 = ""
+ 
+ # Both use elfutils and are for ELF. clang-cross strips a program when it links it.
+-INHIBIT_PACKAGE_DEBUG_SPLIT:wasm32 = True
+-INHIBIT_PACKAGE_STRIP:wasm32 = True
++INHIBIT_PACKAGE_DEBUG_SPLIT:wasm32 = "1"
++INHIBIT_PACKAGE_STRIP:wasm32 = "1"
+ 
+ # There is no dynamic linker. A shared library is a static one, see wasm-clang.
+ DISABLE_STATIC:class-target = ""
+@@ -120,18 +128,9 @@ do_install_ptest:append:pn-perl:wasm32() {
+     find ${D}${PTEST_PATH} \( -name extralibs.ld -o -name ext.libs \) -delete
+ }
+ 
+-# oe.kernel.map_kernel_arch() has no such table. The guest's kernel has arm64's ABI.
+-# shortcut: replaces the function, until OE-Core's knows wasm32.
+-def wasm32_kernel_arch(d):
+-    import oe.kernel
+-    known = oe.kernel.map_kernel_arch
+-    if not hasattr(known, "wasm32"):
+-        def map_kernel_arch(d):
+-            return "arm64" if d.getVar("TARGET_ARCH") == "wasm32" else known(d)
+-        map_kernel_arch.wasm32 = True
+-        oe.kernel.map_kernel_arch = map_kernel_arch
+-    return ""
+-WASM32_KERNEL_ARCH := "${@wasm32_kernel_arch(d)}"
++# wrynose: kernel-arch.bbclass maps TARGET_ARCH by a function that cannot be extended, and
++# exports the result as ARCH. The guest's kernel has arm64's ABI.
++ARCH:wasm32 = "arm64"
+ 
+ SKIP_RECIPE[libucontext] = "WebAssembly cannot switch stacks"
+ 
+@@ -141,8 +140,11 @@ RDEPENDS:perl-module-compress-raw-zlib:remove:pn-perl:wasm32 = "perl-module-dyna
+ RDEPENDS:perl-module-digest-sha:remove:pn-perl:wasm32 = "perl-module-dynaloader"
+ RDEPENDS:perl-module-extutils-cbuilder-base:remove:pn-perl:wasm32 = "perl-module-dynaloader"
+ RDEPENDS:perl-module-sys-syslog:remove:pn-perl:wasm32 = "perl-module-dynaloader"
++# These two only on wrynose.
++RDEPENDS:perl-module-extutils-mkbootstrap:remove:pn-perl:wasm32 = "perl-module-dynaloader"
++RDEPENDS:perl-module-xsloader:remove:pn-perl:wasm32 = "perl-module-dynaloader"
+ # perl makes these packages while it packages, so BitBake does not look at their dependencies by itself.
+-WASM32_PERL_VARDEPS = "${@' '.join('RDEPENDS:perl-module-' + m for m in 'compress-raw-bzip2 compress-raw-zlib digest-sha extutils-cbuilder-base sys-syslog'.split())}"
++WASM32_PERL_VARDEPS = "${@' '.join('RDEPENDS:perl-module-' + m for m in 'compress-raw-bzip2 compress-raw-zlib digest-sha extutils-cbuilder-base extutils-mkbootstrap sys-syslog xsloader'.split())}"
+ do_package[vardeps] .= "${@' ' + d.getVar('WASM32_PERL_VARDEPS') if d.getVar('PN') == 'perl' else ''}"
+ 
+ # No gcc for the target, so tests cannot compile there. elfutils' are about ELF files.
+diff --git a/conf/layer.conf b/conf/layer.conf
+index 0736508..9c5cc3a 100644
+--- a/conf/layer.conf
++++ b/conf/layer.conf
+@@ -1,6 +1,10 @@
+-# meta-unkernel: images for unkernel (Linux compiled to WebAssembly, aarch64 user space through a JIT)
+-LAYERNAME = "unkernel"
+-LAYERSERIES_COMPAT = "garburn"
+-LAYERDEPENDS = "oe-core"
++# meta-unkernel: images for unkernel (Linux compiled to WebAssembly), on Wind River Linux LTS 26 (wrynose)
++BBPATH .= ":${LAYERDIR}"
++BBFILES += "${LAYERDIR}/recipes-*/*/*.bb ${LAYERDIR}/recipes-*/*/*.bbappend"
++BBFILE_COLLECTIONS += "unkernel"
++BBFILE_PATTERN_unkernel = "^${LAYERDIR}/"
++BBFILE_PRIORITY_unkernel = "10"
++LAYERDEPENDS_unkernel = "core"
++LAYERSERIES_COMPAT_unkernel = "wrynose"
+ # Recipes for other layers live in dynamic-recipes/<layer name>/ and are used
+ # only when that layer is in the build.
+diff --git a/dynamic-recipes/meta-oe/recipes-core/yocto-dev/yocto-dev_1.0.bb b/dynamic-recipes/meta-oe/recipes-core/yocto-dev/yocto-dev_1.0.bb
+index 438eb27..29b3ea2 100644
+--- a/dynamic-recipes/meta-oe/recipes-core/yocto-dev/yocto-dev_1.0.bb
++++ b/dynamic-recipes/meta-oe/recipes-core/yocto-dev/yocto-dev_1.0.bb
+@@ -17,8 +17,8 @@ inherit python3-dir
+ 
+ COMPATIBLE_HOST = "wasm32.*-linux"
+ 
+-do_configure[noexec] = True
+-do_compile[noexec] = True
++do_configure[noexec] = "1"
++do_compile[noexec] = "1"
+ 
+ do_install() {
+     install -Dm 0755 ${S}/yocto-build ${D}${bindir}/yocto-build
+diff --git a/recipes-benchmark/unkernel-bench/unkernel-bench_1.0.bb b/recipes-benchmark/unkernel-bench/unkernel-bench_1.0.bb
+index 0702827..87729bf 100644
+--- a/recipes-benchmark/unkernel-bench/unkernel-bench_1.0.bb
++++ b/recipes-benchmark/unkernel-bench/unkernel-bench_1.0.bb
+@@ -16,7 +16,7 @@ S = "${UNPACKDIR}"
+ 
+ RDEPENDS:${PN}:class-target = "coreutils gawk gzip python3-core"
+ 
+-do_configure[noexec] = True
++do_configure[noexec] = "1"
+ 
+ do_compile() {
+ 	${CC} ${CFLAGS} ${LDFLAGS} -pthread ${S}/work.c -o ${B}/work
+diff --git a/recipes-core/busybox/busybox_%.bbappend b/recipes-core/busybox/busybox_%.bbappend
+index 70b399a..28319a2 100644
+--- a/recipes-core/busybox/busybox_%.bbappend
++++ b/recipes-core/busybox/busybox_%.bbappend
+@@ -7,7 +7,11 @@ SRC_URI:append:unkernel-tiny = " file://tiny.cfg"
+ FILESEXTRAPATHS:prepend:wasm32 := "${THISDIR}/${BPN}:"
+ SRC_URI:append:wasm32 = " \
+     file://wasm.cfg \
+-    file://0001-ash-start-programs-with-posix_spawn-where-that-is-en.patch \
+ "
+ # For the boot disk that linux-unkernel makes.
+ SYSROOT_DIRS:append:wasm32 = " ${base_bindir} ${sysconfdir}"
++
++# 1.37 asks the linker for warnings that wasm-ld does not have.
++do_configure:prepend:wasm32() {
++    sed -i 's/-Wl,--warn-common //; s/ -Wl,--verbose//' ${S}/scripts/trylink
++}
+diff --git a/recipes-core/musl/files/backport-0001-clock_nanosleep-don-t-assume-nanosleep-syscall-exi.patch b/recipes-core/musl/files/backport-0001-clock_nanosleep-don-t-assume-nanosleep-syscall-exi.patch
+new file mode 100644
+index 0000000..4982f82
+--- /dev/null
++++ b/recipes-core/musl/files/backport-0001-clock_nanosleep-don-t-assume-nanosleep-syscall-exi.patch
+@@ -0,0 +1,68 @@
++From cb0cdc2e88c652af225d2fc31c1dec99b9880d39 Mon Sep 17 00:00:00 2001
++From: Rich Felker <dalias@aerifal.cx>
++Date: Mon, 17 Aug 2026 20:47:19 -0400
++Subject: [PATCH] clock_nanosleep: don't assume nanosleep syscall exists
++
++this fixes a build regression for riscv32 introduced in commit
++b306b16af15c89a04d8e0c55cac2dadbeb39c083. prior to that, the riscv32
++bits/syscall.h.in defined a macro for the nanosleep syscall, despite
++the kernel on time64-native archs having no such syscall.
++
++our clock_nanosleep uses the old nanosleep syscall when possible as
++part of minimal compatibility with pre-2.6 kernels. using a
++non-functional syscall number didn't have any ill effect on riscv32 or
++future time64-native archs, since the affected code is unreachable in
++that case, but removing the wrongly defined macro broke the build.
++this change fixes it.
++
++in order not to need to fix this again if future 64-bit archs also
++drop the old nanosleep syscall factor out the conditional use of
++SYS_nanosleep and use the same approach in the preprocessor else block
++for them.
++
++Upstream-Status: Backport [https://git.musl-libc.org/cgit/musl/commit/?id=cb0cdc2e]
++---
++ src/time/clock_nanosleep.c | 13 +++++++++++--
++ 1 file changed, 11 insertions(+), 2 deletions(-)
++
++diff --git a/src/time/clock_nanosleep.c b/src/time/clock_nanosleep.c
++index e195499c..c36d7ba5 100644
++--- a/src/time/clock_nanosleep.c
+++++ b/src/time/clock_nanosleep.c
++@@ -5,6 +5,15 @@
++ #define IS32BIT(x) !((x)+0x80000000ULL>>32)
++ #define CLAMP(x) (int)(IS32BIT(x) ? (x) : 0x7fffffffU+((0ULL+(x))>>63))
++ 
+++static int __sys_nanosleep_cp(const void *req, void *rem)
+++{
+++#ifdef SYS_nanosleep
+++	return __syscall_cp(SYS_nanosleep, req, rem);
+++#else
+++	return __syscall_cp(SYS_clock_nanosleep, CLOCK_REALTIME, 0, req, rem);
+++#endif
+++}
+++
++ int __clock_nanosleep(clockid_t clk, int flags, const struct timespec *req, struct timespec *rem)
++ {
++ 	if (clk == CLOCK_THREAD_CPUTIME_ID) return EINVAL;
++@@ -20,7 +29,7 @@ int __clock_nanosleep(clockid_t clk, int flags, const struct timespec *req, stru
++ 	long long extra = s - CLAMP(s);
++ 	long ts32[2] = { CLAMP(s), ns };
++ 	if (clk == CLOCK_REALTIME && !flags)
++-		r = __syscall_cp(SYS_nanosleep, &ts32, &ts32);
+++		r = __sys_nanosleep_cp(&ts32, &ts32);
++ 	else
++ 		r = __syscall_cp(SYS_clock_nanosleep, clk, flags, &ts32, &ts32);
++ 	if (r==-EINTR && rem && !(flags & TIMER_ABSTIME)) {
++@@ -30,7 +39,7 @@ int __clock_nanosleep(clockid_t clk, int flags, const struct timespec *req, stru
++ 	return -r;
++ #else
++ 	if (clk == CLOCK_REALTIME && !flags)
++-		return -__syscall_cp(SYS_nanosleep, req, rem);
+++		return -__sys_nanosleep_cp(SYS_nanosleep, req, rem);
++ 	return -__syscall_cp(SYS_clock_nanosleep, clk, flags, req, rem);
++ #endif
++ }
++-- 
++2.47.3
++
+diff --git a/recipes-core/musl/files/backport-0002-fix-build-regression-in-clock_nanosleep-on-64-bit-.patch b/recipes-core/musl/files/backport-0002-fix-build-regression-in-clock_nanosleep-on-64-bit-.patch
+new file mode 100644
+index 0000000..85bd54f
+--- /dev/null
++++ b/recipes-core/musl/files/backport-0002-fix-build-regression-in-clock_nanosleep-on-64-bit-.patch
+@@ -0,0 +1,29 @@
++From 5e9972eaef08ccf55dabe254ac829a30329793d3 Mon Sep 17 00:00:00 2001
++From: Rich Felker <dalias@aerifal.cx>
++Date: Sun, 6 Sep 2026 14:25:12 -0400
++Subject: [PATCH] fix build regression in clock_nanosleep on 64-bit archs
++
++commit cb0cdc2e88c652af225d2fc31c1dec99b9880d39 broke this as part of
++future proofing.
++
++Upstream-Status: Backport [https://git.musl-libc.org/cgit/musl/commit/?id=5e9972ea]
++---
++ src/time/clock_nanosleep.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++diff --git a/src/time/clock_nanosleep.c b/src/time/clock_nanosleep.c
++index c36d7ba5..8b5e214e 100644
++--- a/src/time/clock_nanosleep.c
+++++ b/src/time/clock_nanosleep.c
++@@ -39,7 +39,7 @@ int __clock_nanosleep(clockid_t clk, int flags, const struct timespec *req, stru
++ 	return -r;
++ #else
++ 	if (clk == CLOCK_REALTIME && !flags)
++-		return -__sys_nanosleep_cp(SYS_nanosleep, req, rem);
+++		return -__sys_nanosleep_cp(req, rem);
++ 	return -__syscall_cp(SYS_clock_nanosleep, clk, flags, req, rem);
++ #endif
++ }
++-- 
++2.47.3
++
+diff --git a/recipes-core/musl/musl_git.bbappend b/recipes-core/musl/musl_git.bbappend
+index 7f8cab5..8997f11 100644
+--- a/recipes-core/musl/musl_git.bbappend
++++ b/recipes-core/musl/musl_git.bbappend
+@@ -1,6 +1,9 @@
+ # The machines with tune-wasm32.inc: a port to WebAssembly, as the C library of the system.
+ FILESEXTRAPATHS:prepend:wasm32 := "${THISDIR}/files:"
+-SRC_URI:append:wasm32 = " file://0001-Add-a-wasm32-port-for-Linux-guests-of-unkernel.patch \
++# wrynose's musl is older: the system call nanosleep does not exist for wasm32.
++SRC_URI:append:wasm32 = " file://backport-0001-clock_nanosleep-don-t-assume-nanosleep-syscall-exi.patch \
++    file://backport-0002-fix-build-regression-in-clock_nanosleep-on-64-bit-.patch \
++    file://0001-Add-a-wasm32-port-for-Linux-guests-of-unkernel.patch \
+     file://0002-wasm32-mmap-with-MAP_SHARED.patch \
+     file://0003-wasm32-dlopen-for-libraries-that-are-linked-in.patch \
+     file://0004-wasm32-signalfd.patch \
+diff --git a/recipes-devtools/binaryen/binaryen_134.a.bb b/recipes-devtools/binaryen/binaryen_134.a.bb
+index 8dea1e5..f878b5e 100644
+--- a/recipes-devtools/binaryen/binaryen_134.a.bb
++++ b/recipes-devtools/binaryen/binaryen_134.a.bb
+@@ -4,7 +4,7 @@ wasm-opt first of all. Its Asyncify pass lets a program unwind and rewind its \
+ stack, which fork() and setjmp() need in WebAssembly."
+ HOMEPAGE = "https://github.com/WebAssembly/binaryen"
+ SECTION = "devel"
+-LICENSE = "Apache-2.0 AND MIT AND Apache-2.0 WITH LLVM-exception"
++LICENSE = "Apache-2.0 & MIT & Apache-2.0-with-LLVM-exception"
+ LIC_FILES_CHKSUM = "file://LICENSE;md5=05d0d46dac54122fe5d835918f47428f \
+                     file://third_party/llvm-project/include/llvm/LICENSE.TXT;md5=8a15a0759ef07f2682d2ba4b893c9afe \
+                     file://third_party/FP16/LICENSE;md5=998fb0b16ad8a4fb8bd41bf3faf2d21c \
+diff --git a/recipes-devtools/unkernel-tools/nodejs-bin-native_24.23.0.bb b/recipes-devtools/unkernel-tools/nodejs-bin-native_24.23.0.bb
+index 816f843..3088bfa 100644
+--- a/recipes-devtools/unkernel-tools/nodejs-bin-native_24.23.0.bb
++++ b/recipes-devtools/unkernel-tools/nodejs-bin-native_24.23.0.bb
+@@ -12,9 +12,9 @@ S = "${UNPACKDIR}/node-v${PV}-linux-x64"
+ COMPATIBLE_HOST = "x86_64.*-linux"
+ inherit native
+ # nooelint: oelint.vars.valuequoted - bitbake master reads it as a boolean
+-INHIBIT_SYSROOT_STRIP = True
+-do_configure[noexec] = True
+-do_compile[noexec] = True
++INHIBIT_SYSROOT_STRIP = "1"
++do_configure[noexec] = "1"
++do_compile[noexec] = "1"
+ 
+ do_install() {
+ 	install -D -m 0755 ${S}/bin/node ${D}${bindir}/node
+diff --git a/recipes-devtools/unkernel-tools/zig-bin-native_0.16.0.bb b/recipes-devtools/unkernel-tools/zig-bin-native_0.16.0.bb
+index b4a2ee9..1d2a2fc 100644
+--- a/recipes-devtools/unkernel-tools/zig-bin-native_0.16.0.bb
++++ b/recipes-devtools/unkernel-tools/zig-bin-native_0.16.0.bb
+@@ -11,9 +11,9 @@ S = "${UNPACKDIR}/zig-x86_64-linux-${PV}"
+ COMPATIBLE_HOST = "x86_64.*-linux"
+ inherit native
+ # nooelint: oelint.vars.valuequoted - bitbake master reads it as a boolean
+-INHIBIT_SYSROOT_STRIP = True
+-do_configure[noexec] = True
+-do_compile[noexec] = True
++INHIBIT_SYSROOT_STRIP = "1"
++do_configure[noexec] = "1"
++do_compile[noexec] = "1"
+ 
+ do_install() {
+ 	install -d ${D}${libdir}/zig ${D}${bindir}
+diff --git a/recipes-devtools/unkernel-web-tiny/rolldown-npm.inc b/recipes-devtools/unkernel-web-tiny/rolldown-npm.inc
+new file mode 100644
+index 0000000..934956d
+--- /dev/null
++++ b/recipes-devtools/unkernel-web-tiny/rolldown-npm.inc
+@@ -0,0 +1,12 @@
++# wrynose has no npmsw fetcher (disabled for security): rolldown and what it needs, as plain
++# https downloads with the checksums of ../unkernel-web/files/npm-shrinkwrap.json.
++SRC_URI += "\
++    https://registry.npmjs.org/@oxc-project/types/-/types-0.158.0.tgz;name=npm-oxc-project-types;downloadfilename=npm-oxc-project-types-0.158.0.tgz;subdir=npm/node_modules/@oxc-project/types \
++    https://registry.npmjs.org/@rolldown/binding-linux-x64-gnu/-/binding-linux-x64-gnu-1.3.2.tgz;name=npm-rolldown-binding-linux-x64-gnu;downloadfilename=npm-rolldown-binding-linux-x64-gnu-1.3.2.tgz;subdir=npm/node_modules/@rolldown/binding-linux-x64-gnu \
++    https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.1.0.tgz;name=npm-rolldown-pluginutils;downloadfilename=npm-rolldown-pluginutils-1.1.0.tgz;subdir=npm/node_modules/@rolldown/pluginutils \
++    https://registry.npmjs.org/rolldown/-/rolldown-1.3.2.tgz;name=npm-rolldown;downloadfilename=npm-rolldown-1.3.2.tgz;subdir=npm/node_modules/rolldown \
++"
++SRC_URI[npm-oxc-project-types.sha512sum] = "c59ebaa80e1698b6d32e5c47de6a8c77c7fd50a6da3b3393d004f015fe031ffd78a4c82952bb6ab63c98cce42681f9766b489100031b43d1b5b61ffaee34731b"
++SRC_URI[npm-rolldown-binding-linux-x64-gnu.sha512sum] = "deab2cbef56f930428a24675ff56af94a59ce68ac047ce6f80a7730dde67a194bc9e71e223f7a338012dd317cd62fb41045eff0d998ff1d00d5a444125538108"
++SRC_URI[npm-rolldown-pluginutils.sha512sum] = "2be354d870c211e9b8b029601c7e19657c1d25e345909a3e851938efd0c8c1d22f8803cdda11491f52871f083c0b11d05ef8b43395d8e1d7935c835f222486eb"
++SRC_URI[npm-rolldown.sha512sum] = "1051ea6d5917898640e9a926626d9bbc984d6c419d5300117ac46163097f04ef10841e4ac6c1beb774551c94883b2e630446f45c2002beb2069e797a67cb0c18"
+diff --git a/recipes-devtools/unkernel-web-tiny/unkernel-web-tiny_0.3.0.bb b/recipes-devtools/unkernel-web-tiny/unkernel-web-tiny_0.3.0.bb
+index 942e0a2..c049241 100644
+--- a/recipes-devtools/unkernel-web-tiny/unkernel-web-tiny_0.3.0.bb
++++ b/recipes-devtools/unkernel-web-tiny/unkernel-web-tiny_0.3.0.bb
+@@ -4,7 +4,7 @@ unkernel's browser SDK that a terminal needs (files/tiny.ts), minified, with \
+ this build's kernel and xterm.js. Deployed to ${DEPLOY_DIR_IMAGE}/unkernel-web; \
+ any static web server will do."
+ HOMEPAGE = "https://unkernel.dev"
+-LICENSE = "MIT AND GPL-2.0-only"
++LICENSE = "MIT & GPL-2.0-only"
+ LIC_FILES_CHKSUM = "\
+     file://${UNKERNEL_SRC}/LICENSE;md5=59530bdf33659b29e73d4adb9f9f6552 \
+     file://${UNKERNEL_SRC}/LICENSE-MIT;md5=7e49bcf097ab4ab35219c6cc3bbcac7a \
+@@ -13,6 +13,7 @@ LIC_FILES_CHKSUM = "\
+ "
+ 
+ require recipes-kernel/linux-unkernel/unkernel-src.inc
++require rolldown-npm.inc
+ 
+ XTERM_VERSION = "5.5.0"
+ XTERM_FIT_VERSION = "0.10.0"
+@@ -20,7 +21,6 @@ XTERM_FIT_VERSION = "0.10.0"
+ COI_VERSION = "0.1.7"
+ # rolldown, the bundler unkernel itself uses, comes with its build tools.
+ SRC_URI += "\
+-    npmsw://${THISDIR}/../unkernel-web/files/npm-shrinkwrap.json;dev=1;destsuffix=unkernel \
+     https://registry.npmjs.org/@xterm/xterm/-/xterm-${XTERM_VERSION}.tgz;subdir=xterm;name=xterm \
+     https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-${XTERM_FIT_VERSION}.tgz;subdir=xterm-fit;name=fit \
+     https://registry.npmjs.org/coi-serviceworker/-/coi-serviceworker-${COI_VERSION}.tgz;subdir=coi;name=coi \
+@@ -39,10 +39,16 @@ inherit deploy nopackages
+ # The kernel comes from this machine's build.
+ PACKAGE_ARCH = "${MACHINE_ARCH}"
+ 
+-do_configure[noexec] = True
++do_configure[noexec] = "1"
+ 
+ do_compile() {
+ 	cp ${S}/tiny.ts ${UNKERNEL_SRC}/
++	# An npm archive has its files in package/.
++	rm -rf ${UNKERNEL_SRC}/node_modules
++	cp -r ${UNPACKDIR}/npm/node_modules ${UNKERNEL_SRC}/
++	find ${UNKERNEL_SRC}/node_modules -type d -name package -prune | while read -r p; do
++		cp -r $p/. ${p%/package}/ && rm -rf $p
++	done
+ 	cd ${UNKERNEL_SRC} || exit 1
+ 	# The kernel's worker, and the workers it starts, each a file of its own next to it.
+ 	for entry in tiny js/web/web-cpu-entry js/web/web-wasi-entry; do
+diff --git a/recipes-devtools/unkernel-web-vscode/unkernel-web-vscode_4.151.0.bb b/recipes-devtools/unkernel-web-vscode/unkernel-web-vscode_4.151.0.bb
+index 3214ca4..1a91975 100644
+--- a/recipes-devtools/unkernel-web-vscode/unkernel-web-vscode_4.151.0.bb
++++ b/recipes-devtools/unkernel-web-vscode/unkernel-web-vscode_4.151.0.bb
+@@ -20,9 +20,9 @@ S = "${UNPACKDIR}/code-server-${PV}-linux-amd64"
+ 
+ inherit deploy github-releases nopackages
+ # Only files for the browser: nothing here is for the build host or the machine.
+-INHIBIT_DEFAULT_DEPS = True
++INHIBIT_DEFAULT_DEPS = "1"
+ 
+-do_configure[noexec] = True
++do_configure[noexec] = "1"
+ 
+ # code-server's workbench always wants its server, for the extensions and the user's settings.
+ # Without these two places it is VS Code for the web again: extensions run in the browser, and
+diff --git a/recipes-devtools/unkernel-web/unkernel-web_0.3.0.bb b/recipes-devtools/unkernel-web/unkernel-web_0.3.0.bb
+index a5fe8d9..2bea7d4 100644
+--- a/recipes-devtools/unkernel-web/unkernel-web_0.3.0.bb
++++ b/recipes-devtools/unkernel-web/unkernel-web_0.3.0.bb
+@@ -6,7 +6,7 @@ image next to it. The page \
+ is deployed to ${DEPLOY_DIR_IMAGE}/unkernel-web; serve that directory and the \
+ image with HTTP Range support (GitHub Pages does)."
+ HOMEPAGE = "https://unkernel.dev"
+-LICENSE = "MIT AND GPL-2.0-only"
++LICENSE = "MIT & GPL-2.0-only"
+ LIC_FILES_CHKSUM = "\
+     file://${UNKERNEL_SRC}/LICENSE;md5=59530bdf33659b29e73d4adb9f9f6552 \
+     file://${UNKERNEL_SRC}/LICENSE-MIT;md5=7e49bcf097ab4ab35219c6cc3bbcac7a \
+@@ -67,7 +67,7 @@ do_deploy[depends] += "${@'${UNKERNEL_WEB_KERNEL}:do_deploy' if d.getVar('UNKERN
+ UNKERNEL_WEB_WISP ?= "wss://wisp.pi0.io:6680/"
+ 
+ DEPENDS += "nodejs-bin-native"
+-do_configure[noexec] = True
++do_configure[noexec] = "1"
+ 
+ # pnpm build (build.config.ts), without pnpm.
+ do_compile() {
+diff --git a/recipes-devtools/wasm-clang/wasm-clang_1.0.bb b/recipes-devtools/wasm-clang/wasm-clang_1.0.bb
+index cfc94cf..f202621 100644
+--- a/recipes-devtools/wasm-clang/wasm-clang_1.0.bb
++++ b/recipes-devtools/wasm-clang/wasm-clang_1.0.bb
+@@ -24,8 +24,8 @@ S = "${UNPACKDIR}"
+ inherit ptest
+ 
+ COMPATIBLE_HOST = "wasm32.*-linux"
+-do_configure[noexec] = True
+-do_compile[noexec] = True
++do_configure[noexec] = "1"
++do_compile[noexec] = "1"
+ 
+ # The script looks for clang in the folder above its own.
+ do_install() {
+diff --git a/recipes-graphics/libsdl3/libsdl3_3.4.18.bb b/recipes-graphics/libsdl3/libsdl3_3.4.18.bb
+index f6d81bd..5e70e51 100644
+--- a/recipes-graphics/libsdl3/libsdl3_3.4.18.bb
++++ b/recipes-graphics/libsdl3/libsdl3_3.4.18.bb
+@@ -7,7 +7,7 @@ BUGTRACKER = "http://bugzilla.libsdl.org/"
+ 
+ SECTION = "libs"
+ 
+-LICENSE = "Zlib AND BSD-2-Clause"
++LICENSE = "Zlib & BSD-2-Clause"
+ LIC_FILES_CHKSUM = "file://LICENSE.txt;md5=036a54229112040a743509a86b30c80c \
+                     file://src/hidapi/LICENSE.txt;md5=7c3949a631240cb6c31c50f3eb696077 \
+                     file://src/hidapi/LICENSE-bsd.txt;md5=b5fa085ce0926bb50d0621620a82361f \
+diff --git a/recipes-kernel/kwbox/kwbox.bb b/recipes-kernel/kwbox/kwbox.bb
+index 03dfec1..f4bdf74 100644
+--- a/recipes-kernel/kwbox/kwbox.bb
++++ b/recipes-kernel/kwbox/kwbox.bb
+@@ -11,7 +11,7 @@ PV = "0.3.0+git"
+ S = "${UNKERNEL_SRC}"
+ 
+ COMPATIBLE_HOST = "wasm32.*-linux"
+-do_configure[noexec] = True
++do_configure[noexec] = "1"
+ 
+ KWBOX_TOOLS = "kwtty kw9p kwvsock kwcmd kwhotplug"
+ 
+diff --git a/recipes-kernel/linux-unkernel/linux-unkernel_7.4.bb b/recipes-kernel/linux-unkernel/linux-unkernel_7.4.bb
+index 0c70fa3..5c56108 100644
+--- a/recipes-kernel/linux-unkernel/linux-unkernel_7.4.bb
++++ b/recipes-kernel/linux-unkernel/linux-unkernel_7.4.bb
+@@ -6,7 +6,7 @@ unkernel.wasm: vmlinux32.wasm bundled with unkernel's base initramfs and \
+ data disk template (built here from the same tree), which boots with \
+ `npx unkernel unkernel.wasm`."
+ HOMEPAGE = "https://github.com/pithings/unkernel"
+-LICENSE = "GPL-2.0-only AND MIT"
++LICENSE = "GPL-2.0-only & MIT"
+ LIC_FILES_CHKSUM = "file://COPYING;md5=6bc538ed5bd9a7fc9398086aedcd7e46"
+ 
+ require unkernel-src.inc
+@@ -66,7 +66,7 @@ DEPENDS += "unkernel-llvm-native zig-bin-native nodejs-bin-native binaryen-nativ
+            e2fsprogs-native"
+ DEPENDS += "${@"busybox kwbox" if d.getVar("UNKERNEL_KWEMU") != "1" and d.getVar("UNKERNEL_BASE") == "1" else ""}"
+ # nooelint: oelint.vars.valuequoted - bitbake master reads it as a boolean
+-INHIBIT_DEFAULT_DEPS = True
++INHIBIT_DEFAULT_DEPS = "1"
+ 
+ inherit deploy nopackages python3native
+ PACKAGE_ARCH = "${MACHINE_ARCH}"
+diff --git a/recipes-wasi/musl-wasm-tests/musl-wasm-tests_1.0.bb b/recipes-wasi/musl-wasm-tests/musl-wasm-tests_1.0.bb
+index 3363a9f..549ba14 100644
+--- a/recipes-wasi/musl-wasm-tests/musl-wasm-tests_1.0.bb
++++ b/recipes-wasi/musl-wasm-tests/musl-wasm-tests_1.0.bb
+@@ -27,7 +27,7 @@ DEPENDS = "libffi"
+ 
+ inherit ptest
+ 
+-do_configure[noexec] = True
++do_configure[noexec] = "1"
+ COMPATIBLE_HOST = "wasm32.*-linux"
+ 
+ do_compile() {
+diff --git a/recipes-wasi/wasi-hello/wasi-hello_1.0.bb b/recipes-wasi/wasi-hello/wasi-hello_1.0.bb
+index 68c76e3..35599af 100644
+--- a/recipes-wasi/wasi-hello/wasi-hello_1.0.bb
++++ b/recipes-wasi/wasi-hello/wasi-hello_1.0.bb
+@@ -18,7 +18,7 @@ S = "${UNPACKDIR}"
+ 
+ inherit allarch ptest
+ 
+-do_configure[noexec] = True
++do_configure[noexec] = "1"
+ 
+ do_compile() {
+     export ZIG_GLOBAL_CACHE_DIR=${B}/zig-cache ZIG_LOCAL_CACHE_DIR=${B}/zig-cache

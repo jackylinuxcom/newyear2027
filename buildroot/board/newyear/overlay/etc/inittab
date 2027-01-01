@@ -1,8 +1,0 @@
-::sysinit:/bin/mount -t proc proc /proc
-::sysinit:/bin/mount -t sysfs sysfs /sys
-::sysinit:/bin/mount -t tmpfs tmpfs /tmp
-::sysinit:/bin/hostname -F /etc/hostname
-::sysinit:/bin/mkdir -p /mnt/host
-::sysinit:/bin/mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt/host
-ttyS0::respawn:/usr/bin/welcome
-::ctrlaltdel:/sbin/reboot

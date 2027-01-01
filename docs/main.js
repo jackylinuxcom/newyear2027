@@ -24,53 +24,60 @@ const term = new Terminal({
 term.open(document.getElementById("terminal"));
 addEventListener("resize", () => { term.options.fontSize = fontSize(); });
 
+async function load(url) {
+  const response = await fetch(url, { cache: "no-cache" });
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+// One file as a cpio archive ("newc"). Linux unpacks archives that follow each
+// other in the initramfs, so this adds greeting.txt without a new image.
+function cpio(name, data) {
+  const encoder = new TextEncoder(), parts = [];
+  const pad = n => new Uint8Array((4 - n % 4) % 4);
+  const entry = (name, mode, data) => {
+    const path = encoder.encode(name + "\0");
+    const fields = [0, mode, 0, 0, 1, 0, data.length, 0, 0, 0, 0, path.length, 0];
+    const head = encoder.encode("070701" + fields.map(f => f.toString(16).padStart(8, "0")).join(""));
+    parts.push(head, path, pad(head.length + path.length), data, pad(data.length));
+  };
+  entry(name, 0o100644, data);
+  entry("TRAILER!!!", 0, new Uint8Array());
+  return parts;
+}
+
 async function boot() {
-  // Edit greeting.txt to change the message; Linux reads it over 9p at boot.
-  const response = await fetch("greeting.txt", { cache: "no-cache" });
-  if (!response.ok) throw new Error("greeting.txt: HTTP " + response.status);
-  const greeting = new Uint8Array(await response.arrayBuffer());
+  if (!("Suspending" in WebAssembly))
+    return fail("這個瀏覽器太舊，需要 Chrome/Edge 137、Firefox 153 或 Safari 27 以上");
+  if (!crossOriginIsolated)
+    return fail("無法啟用共享記憶體：請用 https 或 localhost 開啟，且不要使用無痕視窗");
 
-  const emulator = new V86({
-    wasm_path: "v86/v86.wasm",
-    bios: { url: "v86/seabios.bin" },
-    vga_bios: { url: "v86/vgabios.bin" },
-    bzimage: { url: "bzImage" },
-    cmdline: "console=ttyS0 tsc=reliable mitigations=off random.trust_cpu=on",
-    memory_size: 128 * 1024 * 1024,
-    filesystem: {},
-    disable_keyboard: true,
-    disable_mouse: true,
-    disable_speaker: true,
-    autostart: false,
-  });
-  window.emulator = emulator;
+  // Edit greeting.txt to change the message.
+  const [rootfs, greeting] = await Promise.all([load("rootfs.cpio.gz"), load("greeting.txt")]);
+  const initrd = new Uint8Array(await new Blob(
+    [rootfs, new Uint8Array((4 - rootfs.length % 4) % 4), ...cpio("greeting.txt", greeting)]).arrayBuffer());
 
-  emulator.add_listener("download-progress", e => {
-    if (e.total) statusLine.textContent =
-      `下載 ${e.file_name.split("/").pop()} ${Math.floor(e.loaded / e.total * 100)}%`;
-  });
-  emulator.add_listener("download-error", e => fail("下載失敗：" + e.file_name));
-
-  // Decode here: xterm.js loses characters such as "。" (E3 80 82) when their
-  // bytes arrive in separate writes.
+  const vm = new Worker("unkernel/unkernel.mjs", { type: "module" });
+  // xterm.js loses characters whose bytes arrive in separate writes, so decode here.
   const decoder = new TextDecoder();
-  emulator.add_listener("serial0-output-byte", byte => {
-    const text = decoder.decode(Uint8Array.of(byte), { stream: true });
-    if (text) term.write(text);
-  });
-  const encoder = new TextEncoder();
-  term.onData(data => emulator.serial_send_bytes(0, encoder.encode(data)));
-
-  emulator.add_listener("emulator-ready", async () => {
-    try {
-      await emulator.create_file("greeting.txt", greeting);
-      await emulator.run();
+  let started = false;
+  vm.onmessage = ({ data }) => {
+    if (typeof data === "string") return fail(data);   // why the machine stopped
+    term.write(decoder.decode(data, { stream: true }));
+    if (!started) {
+      started = true;
       statusLine.textContent = "真正的 Linux 正在你的瀏覽器裡執行，點一下畫面即可輸入";
       term.focus();
-    } catch (e) {
-      fail("啟動失敗：" + e.message);
     }
+  };
+  vm.onerror = e => fail("啟動失敗：" + (e.message || "worker"));
+  vm.postMessage({
+    initrd,
+    cpus: Math.max(2, Math.min(4, navigator.hardwareConcurrency || 2)),   // programs need two
+    memoryMiB: 64,
+    consoleSize: { cols: COLS, rows: ROWS },
   });
+  term.onData(input => vm.postMessage({ input }));
 }
 
 boot().catch(e => fail("啟動失敗：" + e.message));
