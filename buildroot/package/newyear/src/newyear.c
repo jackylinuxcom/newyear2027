@@ -1,6 +1,7 @@
 /* newyear - Taipei 101 fireworks and greeting for an 80x24 UTF-8 terminal.
  * Usage: newyear [greeting-file]     Press any key to quit. */
 #define _XOPEN_SOURCE 700
+#include <ctype.h>
 #include <locale.h>
 #include <poll.h>
 #include <signal.h>
@@ -205,8 +206,8 @@ static void draw_tower(int tick)
 {
 	static const char *art[] = {
 		"|", "|", "/_\\", "|___|",
-		"\\=======/", "\\=======/", "\\=======/", "\\=======/",
-		"\\=======/", "\\=======/", "\\=======/", "\\=======/",
+		"\\== T ==/", "\\== A ==/", "\\== I ==/", "\\== P ==/",
+		"\\== E ==/", "\\== I ==/", "\\=======/", "\\= 101 =/",
 		"|_______|", "/=========\\", "/===========\\",
 		"/=====[ ]=====\\", "/======[ ]======\\",
 	};
@@ -221,6 +222,7 @@ static void draw_tower(int tick)
 			glyph[ch][0] = ch;
 			put(y, MID - len / 2 + x, glyph[ch],
 			    y < 2 ? (tick / 4 % 2 ? 196 : 231) :
+			    isalnum(ch) ? 231 :
 			    ch == '=' && y < 12 ? glow : ch == '=' ? 30 : 79);
 		}
 	}
