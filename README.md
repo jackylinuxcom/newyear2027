@@ -5,9 +5,18 @@
 Linux 由 [Buildroot](https://buildroot.org/) 建置，在 [v86](https://github.com/copy/v86) 模擬器中執行。
 全部是靜態檔案，`docs/` 由 GitHub Pages 直接提供。
 
+## 兩個版本
+
+| 版本 | 網址 | 原始碼 |
+|---|---|---|
+| Buildroot + v86 | <https://jackylinuxcom.github.io/newyear2027/> | `main` 分支 |
+| WR Linux 26 + unkernel（實驗） | <https://jackylinuxcom.github.io/newyear2027/unkernel/> | [`unkernel-wrlinux26`](https://github.com/jackylinuxcom/newyear2027/tree/unkernel-wrlinux26) 分支，建置結果複製到 `docs/unkernel/` |
+
+unkernel 版開啟較快、下載較小，但需要 Chrome/Edge 137、Firefox 153 或 Safari 27 以上。
+
 ## 修改祝福文字
 
-編輯 `docs/greeting.txt` 即可，不需要重新編譯。UTF-8，最多 4 行，每行最多 78 欄（中文字佔 2 欄）。
+編輯 `docs/greeting.txt` 即可（兩個版本共用），不需要重新編譯。UTF-8，最多 4 行，每行最多 78 欄（中文字佔 2 欄）。
 
 ## 本機測試
 
