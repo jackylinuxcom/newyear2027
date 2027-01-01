@@ -50,5 +50,4 @@ Chrome/Edge 137、Firefox 153、Safari 27 以上（需要 JSPI 與共享記憶�
 | Linux kernel + unkernel（`docs/unkernel/`） | 7.4 | GPL-2.0，SDK 為 MIT |
 | BusyBox、musl（`docs/rootfs.cpio.gz`） | 1.37.0、1.2.6 | GPL-2.0、MIT |
 | meta-unkernel（`patches/` 為移植修改） | `a4ec556b65a9` | MIT |
-| coi-serviceworker | 0.1.7 | MIT |
 | xterm.js | 6.0.0 | MIT |

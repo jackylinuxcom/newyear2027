@@ -49,10 +49,30 @@ function cpio(name, data) {
   return parts;
 }
 
+// Shared memory needs headers that GitHub Pages cannot send: sw.js adds them, from
+// the next load on. False: the browser still gives none.
+async function isolate() {
+  const ours = worker => !!worker && new URL(worker.scriptURL).pathname.endsWith("/sw.js");
+  const workers = navigator.serviceWorker;
+  if (!workers) return crossOriginIsolated;
+  const registration = await workers.register("sw.js");
+  // An earlier version of this page left another worker, which fails in Safari.
+  if (crossOriginIsolated && (!workers.controller || ours(workers.controller))) {
+    sessionStorage.removeItem("reloaded");
+    return true;
+  }
+  if (sessionStorage.getItem("reloaded")) return false;
+  for (let i = 0; i < 100 && !(ours(registration.active) && registration.active.state === "activated"); i++)
+    await new Promise(done => setTimeout(done, 50));
+  sessionStorage.setItem("reloaded", "1");
+  location.reload();
+  return new Promise(() => {});   // the page is going away
+}
+
 async function boot() {
   if (!("Suspending" in WebAssembly))
     return fail("這個瀏覽器太舊，需要 Chrome/Edge 137、Firefox 153 或 Safari 27 以上");
-  if (!crossOriginIsolated)
+  if (!await isolate())
     return fail("無法啟用共享記憶體：請用 https 或 localhost 開啟，且不要使用無痕視窗");
 
   // Edit greeting.txt to change the message.
