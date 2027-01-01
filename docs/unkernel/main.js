@@ -10,7 +10,10 @@ function fontSize() {
 }
 
 function fail(message) {
-  statusLine.textContent = message;
+  const link = document.createElement("a");
+  link.href = "https://jackylinuxcom.github.io/newyear2027/";
+  link.textContent = "改開相容版";
+  statusLine.replaceChildren(message + "　", link);
   statusLine.className = "error";
 }
 
@@ -73,7 +76,7 @@ async function boot() {
   vm.onerror = e => fail("啟動失敗：" + (e.message || "worker"));
   vm.postMessage({
     initrd,
-    cpus: Math.max(2, Math.min(4, navigator.hardwareConcurrency || 2)),   // programs need two
+    cpus: 2,   // programs need two; more only cost a phone memory
     memoryMiB: 64,
     consoleSize: { cols: COLS, rows: ROWS },
   });
