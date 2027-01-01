@@ -27,7 +27,7 @@ Linux 由 [Buildroot](https://buildroot.org/) 建置，在 [v86](https://github.
 
 | 元件 | 版本 | 授權 |
 |---|---|---|
-| Linux kernel（`docs/bzImage`） | 6.18.7 | GPL-2.0 |
+| Linux kernel（`docs/bzImage`） | 7.4 | GPL-2.0 |
 | BusyBox、musl（包在 bzImage 的 initramfs 內） | Buildroot 2026.11 所附版本 | GPL-2.0、MIT |
 | v86 | 0.5.553 | BSD-2-Clause |
 | SeaBIOS、VGABIOS | 取自 v86 commit `d7a5364d4c76` | LGPL |
